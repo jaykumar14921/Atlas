@@ -310,7 +310,8 @@ export function InputComponent({
            .replace(/```html/g, "")
            .replace(/```javascript/g, "")
            .replace(/```/g, "")
-           .replace(/\[DONE\]/g, "")   // strip marker, don't skip the chunk
+           .replace(/\[DONE\]/g, "")        // strip done marker, keep real code
+           .replace(/<!--\s*ka\s*-->/g, "") // strip server keep-alive pings
            .trim();
 
         console.log('[CLEAN CHUNK]:', cleanChunk.substring(0, 100), '...');

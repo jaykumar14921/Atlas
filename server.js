@@ -19,11 +19,6 @@ app.use(cors({
 }));
 app.use(express.json());
 
-app.use((req, res, next) => {
-  res.setTimeout(120000); // 2 minutes — Railway default is often 30s
-  next();
-});
-
 const upload = multer({ storage: multer.memoryStorage() });
 
 // Initialize Anthropic client
@@ -176,6 +171,21 @@ Requirements:
 
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Transfer-Encoding', 'chunked');
+    // Prevent Node/Railway from closing the socket before Claude finishes.
+    // Railway's default gateway timeout is 30s; this keeps the TCP connection
+    // alive for up to 5 minutes so long generations are never cut off.
+    res.socket?.setTimeout(300000);
+    req.socket?.setTimeout(300000);
+
+    // Keep-alive ping: write an HTML comment every 15 seconds so Railway's
+    // load balancer sees activity and doesn't close the idle connection.
+    // The frontend strips these out during chunk cleaning (<!-- ... --> is
+    // ignored by the browser even if a stray one leaks through).
+    const keepAlive = setInterval(() => {
+      if (!res.writableEnded) {
+        res.write('<!-- ka -->');
+      }
+    }, 15000);
 
     const stream = await anthropic.messages.stream({
       model: MODEL,
@@ -203,6 +213,7 @@ Requirements:
     // This ensures the final chunk is flushed before [DONE] is written.
     await stream.finalMessage();
 
+    clearInterval(keepAlive);
     res.write('\n[DONE]');
     res.end();
 
