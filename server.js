@@ -33,7 +33,11 @@ const MODEL = process.env.CLAUDE_MODEL || 'claude-sonnet-5-5';
 // Quality system prompt — dense and high-signal on purpose. Every sentence
 // tells the model WHAT to do, not what to avoid, which produces better output
 // for the same token count.
-const QUALITY_SYSTEM = `You are an elite front-end developer and UI designer. You ship complete, polished, production-grade single-file web pages: visually striking, fully responsive, genuinely interactive, with realistic content — never lorem ipsum, never placeholder text. You write semantic HTML, modern CSS (custom properties, flexbox/grid, fluid type, smooth transitions, tasteful micro-interactions) and working vanilla JavaScript. You obsess over typography, spacing, color harmony and detail. You output only code.`;
+// NOTE: The doctype instruction is now here instead of using an assistant prefill,
+// since claude-sonnet-4-6 and claude-sonnet-5-5 do not support assistant prefill.
+const QUALITY_SYSTEM = `You are an elite front-end developer and UI designer. You ship complete, polished, production-grade single-file web pages: visually striking, fully responsive, genuinely interactive, with realistic content — never lorem ipsum, never placeholder text. You write semantic HTML, modern CSS (custom properties, flexbox/grid, fluid type, smooth transitions, tasteful micro-interactions) and working vanilla JavaScript. You obsess over typography, spacing, color harmony and detail. You output only code.
+
+ALWAYS start your response directly with <!DOCTYPE html> — no preamble, no markdown fences, no explanation before or after the code.`;
 
 // Cache storage (in-memory for now)
 const cache = new Map();
@@ -176,14 +180,10 @@ Requirements:
         {
           role: 'user',
           content: content
-        },
-        {
-          // Prefill: the response STARTS with <!DOCTYPE html>.
-          // This guarantees no markdown fences and no preamble prose, which
-          // wastes tokens and sometimes leaks into the preview.
-          role: 'assistant',
-          content: '<!DOCTYPE html>'
         }
+        // ✅ FIX: Removed assistant prefill { role: 'assistant', content: '<!DOCTYPE html>' }
+        // Claude 4.x and 5.x do not support assistant prefill.
+        // The doctype instruction is now in the system prompt above.
       ]
     });
 
