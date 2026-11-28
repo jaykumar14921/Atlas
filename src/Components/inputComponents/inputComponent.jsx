@@ -304,15 +304,18 @@ export function InputComponent({
         // ✅ FIX: Strip [DONE] out of the chunk rather than skipping the whole chunk.
         // Previously, if [DONE] arrived in the same chunk as real code (e.g. "just}\n[DONE]"),
         // the entire chunk was skipped, truncating the final bytes of the HTML output.
+        // ✅ FIX 2: Do NOT .trim() individual chunks — trimming eats leading/trailing spaces
+        // that are meaningful (e.g. SVG viewBox "0 0 24 24" becomes "00 24 24" when
+        // the space between adjacent chunks gets stripped, corrupting attributes and JS syntax).
         const cleanChunk = chunk
-           .replace(/FILE_STRUCTURE:.*/g, "")
-           .replace(/data: /g, "")
-           .replace(/```html/g, "")
-           .replace(/```javascript/g, "")
-           .replace(/```/g, "")
+           .replace(/FILE_STRUCTURE:.*(\n|$)/g, "")
+           .replace(/^data: /gm, "")
+           .replace(/```html\n?/g, "")
+           .replace(/```javascript\n?/g, "")
+           .replace(/```\n?/g, "")
            .replace(/\[DONE\]/g, "")        // strip done marker, keep real code
-           .replace(/<!--\s*ka\s*-->/g, "") // strip server keep-alive pings
-           .trim();
+           .replace(/<!--\s*ka\s*-->/g, ""); // strip server keep-alive pings
+           // ← no .trim() here — spaces between chunks are significant!
 
         console.log('[CLEAN CHUNK]:', cleanChunk.substring(0, 100), '...');
         console.log('[CLEAN CHUNK LENGTH]:', cleanChunk.length);
