@@ -26,6 +26,15 @@ const anthropic = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY,
 });
 
+// One place to change the model. Use the alias form (no date suffix) —
+// Anthropic retires dated IDs, aliases always point to the latest version.
+const MODEL = process.env.CLAUDE_MODEL || 'claude-sonnet-5-5';
+
+// Quality system prompt — dense and high-signal on purpose. Every sentence
+// tells the model WHAT to do, not what to avoid, which produces better output
+// for the same token count.
+const QUALITY_SYSTEM = `You are an elite front-end developer and UI designer. You ship complete, polished, production-grade single-file web pages: visually striking, fully responsive, genuinely interactive, with realistic content — never lorem ipsum, never placeholder text. You write semantic HTML, modern CSS (custom properties, flexbox/grid, fluid type, smooth transitions, tasteful micro-interactions) and working vanilla JavaScript. You obsess over typography, spacing, color harmony and detail. You output only code.`;
+
 // Cache storage (in-memory for now)
 const cache = new Map();
 
@@ -36,7 +45,7 @@ app.post('/cache/check', (req, res) => {
   const { prompt = '', imageAnalysis = '' } = req.body || {};
   const key = `${prompt}:${imageAnalysis}`;
   const entry = cache.get(key);
-  
+
   if (entry) {
     return res.json({ 
       cached: true, 
@@ -51,14 +60,14 @@ app.post('/cache/check', (req, res) => {
 app.post('/cache/store', (req, res) => {
   const { prompt = '', code = '', files = [], imageAnalysis = '' } = req.body || {};
   const key = `${prompt}:${imageAnalysis}`;
-  
+
   cache.set(key, {
     code,
     files,
     timestamp: Date.now(),
     prompt
   });
-  
+
   return res.json({ success: true });
 });
 
@@ -67,16 +76,15 @@ app.post('/cache/store', (req, res) => {
 // =====================
 async function processImages(files) {
   if (!files || files.length === 0) return [];
-  
-  // Map of accepted MIME types
+
   const validMimeTypes = {
     'image/jpeg': 'image/jpeg',
-    'image/jpg': 'image/jpeg',  // Normalize jpg to jpeg
+    'image/jpg': 'image/jpeg',
     'image/png': 'image/png',
     'image/gif': 'image/gif',
     'image/webp': 'image/webp'
   };
-  
+
   return files
     .filter(file => {
       const mimeType = file.mimetype.toLowerCase();
@@ -89,9 +97,9 @@ async function processImages(files) {
     .map(file => {
       const mimeType = file.mimetype.toLowerCase();
       const validMimeType = validMimeTypes[mimeType];
-      
+
       console.log(`✅ Processing image: ${file.originalname} (${validMimeType})`);
-      
+
       return {
         type: "image",
         source: {
@@ -109,15 +117,15 @@ async function processImages(files) {
 function extractZipContents(zipBuffer) {
   const zip = new AdmZip(zipBuffer);
   const zipEntries = zip.getEntries();
-  
+
   let projectStructure = '';
   const files = [];
-  
+
   zipEntries.forEach(entry => {
     if (!entry.isDirectory && !entry.entryName.includes('__MACOSX') && !entry.entryName.startsWith('.')) {
       const content = entry.getData().toString('utf8');
       projectStructure += `\n\n=== ${entry.entryName} ===\n${content}`;
-      
+
       files.push({
         path: entry.entryName,
         name: entry.entryName.split('/').pop(),
@@ -125,7 +133,7 @@ function extractZipContents(zipBuffer) {
       });
     }
   });
-  
+
   return { projectStructure, files };
 }
 
@@ -136,61 +144,61 @@ app.post('/generate-stream', upload.array('images'), async (req, res) => {
   try {
     const prompt = req.body.prompt || '';
     const imageFiles = req.files || [];
-    
+
     console.log(`📝 Generating code for prompt: "${prompt}" with ${imageFiles.length} image(s)`);
-    
-    // Process images
+
     const imageContent = await processImages(imageFiles);
-    
-    // Build message content with improved prompt
+
     const content = [
-  ...imageContent,
-  {
-    type: "text",
-    text: `Create a clean, functional web page: ${prompt}
+      ...imageContent,
+      {
+        type: "text",
+        text: `Build this web page: ${prompt}
 
 Requirements:
-- Single HTML file with embedded CSS and JavaScript
-- Simple, modern design
-- Fully functional and responsive
-- Return ONLY the HTML code, starting with <!DOCTYPE html>
+- ONE self-contained HTML file; all CSS in <style>, all JS at the end of <body>
+- External assets only via CDN (Google Fonts, Tailwind, icon libraries)
+- Realistic, specific copy written for the actual topic — no lorem ipsum
+- Responsive mobile-first layout; semantic HTML; alt text; visible focus styles
+- Interactive where it makes sense: working nav, hover/active states, forms with validation feedback, sliders/carousels, scroll effects
+- Cohesive design system: CSS custom properties for colors/spacing, consistent type scale, generous whitespace`
+      }
+    ];
 
-Keep it minimal.`
-  }
-];
-    
-    
-    // Set up streaming response
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Transfer-Encoding', 'chunked');
-    
-    // Call Anthropic API with streaming and increased token limit
+
     const stream = await anthropic.messages.stream({
-      model: 'claude-sonnet-4-20250514',
-      max_tokens: 6000, // Increased from 4096 for better output
-      messages: [{
-        role: 'user',
-        content: content
-      }]
+      model: MODEL,
+      max_tokens: 8000,
+      system: QUALITY_SYSTEM,
+      messages: [
+        {
+          role: 'user',
+          content: content
+        },
+        {
+          // Prefill: the response STARTS with <!DOCTYPE html>.
+          // This guarantees no markdown fences and no preamble prose, which
+          // wastes tokens and sometimes leaks into the preview.
+          role: 'assistant',
+          content: '<!DOCTYPE html>'
+        }
+      ]
     });
-    
-    let fullCode = '';
-    
-    // Stream the response
+
     for await (const chunk of stream) {
       if (chunk.type === 'content_block_delta' && 
           chunk.delta.type === 'text_delta') {
-        const text = chunk.delta.text;
-        fullCode += text;
-        res.write(text);
+        res.write(chunk.delta.text);
       }
     }
-    
+
     res.write('\n[DONE]');
     res.end();
-    
+
     console.log('✅ Code generation complete');
-    
+
   } catch (error) {
     console.error('❌ Generation error:', error);
     res.status(500).json({ 
@@ -209,27 +217,24 @@ app.post('/generate-from-project',
       const prompt = req.body.prompt || '';
       const zipFiles = req.files?.projectZip || [];
       const imageFiles = req.files?.images || [];
-      
+
       console.log(`📦 Processing ${zipFiles.length} ZIP file(s) with prompt: "${prompt}"`);
-      
+
       if (zipFiles.length === 0) {
         return res.status(400).json({ error: 'No ZIP files provided' });
       }
-      
-      // Extract all ZIP files
+
       let combinedProjectStructure = '';
       let allFiles = [];
-      
+
       zipFiles.forEach((zipFile, index) => {
         const { projectStructure, files } = extractZipContents(zipFile.buffer);
         combinedProjectStructure += `\n\n=== PROJECT ${index + 1}: ${zipFile.originalname} ===\n${projectStructure}`;
         allFiles = [...allFiles, ...files];
       });
-      
-      // Process images
+
       const imageContent = await processImages(imageFiles);
-      
-      // Build message content with improved prompt
+
       const content = [
         ...imageContent,
         {
@@ -268,41 +273,34 @@ IMPORTANT:
 - Start directly with the first === header`
         }
       ];
-      
-      // Set up streaming response
+
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
       res.setHeader('Transfer-Encoding', 'chunked');
-      
-      // Send file structure first
+
       res.write(`FILE_STRUCTURE:${JSON.stringify(allFiles)}\n\n`);
-      
-      // Call Anthropic API with streaming and increased token limit
+
       const stream = await anthropic.messages.stream({
-        model: 'claude-sonnet-4-20250514',
-        max_tokens: 16000, // Increased from 8192 for better output
+        model: MODEL,
+        max_tokens: 16000,
         messages: [{
           role: 'user',
           content: content
         }]
       });
-      
-      let fullCode = '';
-      
-      // Stream the response
+
       for await (const chunk of stream) {
         if (chunk.type === 'content_block_delta' && 
             chunk.delta.type === 'text_delta') {
           const text = chunk.delta.text;
-          fullCode += text;
           res.write(text);
         }
       }
-      
+
       res.write('\n[DONE]');
       res.end();
-      
+
       console.log('✅ Project upgrade complete');
-      
+
     } catch (error) {
       console.error('❌ Project processing error:', error);
       res.status(500).json({ 
@@ -318,7 +316,8 @@ IMPORTANT:
 app.get('/health', (req, res) => {
   res.json({ 
     status: 'ok', 
-    hasApiKey: !!process.env.ANTHROPIC_API_KEY 
+    hasApiKey: !!process.env.ANTHROPIC_API_KEY,
+    model: MODEL
   });
 });
 
@@ -327,7 +326,8 @@ app.get('/health', (req, res) => {
 // =====================
 app.listen(PORT, () => {
   console.log(`🚀 Server running on http://localhost:${PORT}`);
-  
+  console.log(`🤖 Model: ${MODEL}`);
+
   if (process.env.ANTHROPIC_API_KEY) {
     console.log('✅ Anthropic API key configured');
   } else {
