@@ -19,6 +19,11 @@ app.use(cors({
 }));
 app.use(express.json());
 
+app.use((req, res, next) => {
+  res.setTimeout(120000); // 2 minutes — Railway default is often 30s
+  next();
+});
+
 const upload = multer({ storage: multer.memoryStorage() });
 
 // Initialize Anthropic client
@@ -193,6 +198,10 @@ Requirements:
         res.write(chunk.delta.text);
       }
     }
+
+    // Wait for the stream to fully complete before signalling done.
+    // This ensures the final chunk is flushed before [DONE] is written.
+    await stream.finalMessage();
 
     res.write('\n[DONE]');
     res.end();

@@ -301,24 +301,27 @@ export function InputComponent({
           }
         }
 
+        // ✅ FIX: Strip [DONE] out of the chunk rather than skipping the whole chunk.
+        // Previously, if [DONE] arrived in the same chunk as real code (e.g. "just}\n[DONE]"),
+        // the entire chunk was skipped, truncating the final bytes of the HTML output.
         const cleanChunk = chunk
            .replace(/FILE_STRUCTURE:.*/g, "")
            .replace(/data: /g, "")
            .replace(/```html/g, "")
            .replace(/```javascript/g, "")
            .replace(/```/g, "")
+           .replace(/\[DONE\]/g, "")   // strip marker, don't skip the chunk
            .trim();
 
         console.log('[CLEAN CHUNK]:', cleanChunk.substring(0, 100), '...');
         console.log('[CLEAN CHUNK LENGTH]:', cleanChunk.length);
-        console.log('[INCLUDES [DONE]]:', cleanChunk.includes("[DONE]"));
 
-        if (cleanChunk && !cleanChunk.includes("[DONE]")) {
+        if (cleanChunk) {
           generatedCode += cleanChunk;
           console.log(`[STREAMING] Code updated: ${generatedCode.length} chars`);
           setCode(generatedCode, true, false);
         } else {
-          console.log('[SKIPPED] Chunk was empty or contained [DONE]');
+          console.log('[SKIPPED] Chunk was empty after cleaning');
         }
       }
 
